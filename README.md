@@ -1,2 +1,4 @@
 # mousealign
-The cursor always moves in a straight line, even between screens with different DPI
+Do you have two or more monitors connected to your Mac, and they have different DPI? Then, perhaps, like me, you are dissatisfied with the fact that the mouse doesn't move from one screen to another in a straight line — it crawls to the neighboring coordinates. MouseAlign is designed to solve this problem. With MouseAlign, the cursor will move from monitor to monitor in a straight line, regardless of the size of the screens, the arrangement of the monitors, or the selected resolution.
+
+К Вашему Mac подключено два или более мониторов и у них разный DPI? Тогда, возможно, вы, как и я, недовольны тем, что мышь не переходит с одного экрана на другой по прямой - она ползет на соседние координаты. MouseAlign призвано решить эту проблему. С MouseAlign курсор будет перемещаться с монитора на монитор по прямой вне зависимости от размера экранов, расстановки мониторов, выбранного разрешения.
