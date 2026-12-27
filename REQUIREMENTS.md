@@ -61,6 +61,7 @@
 - Ожидание выдачи права вынесено в **фоновый поток** (`DispatchQueue.global`), чтобы не блокировать главный поток. Иначе система считает запуск приложения незавершённым и лончер виснет.
 - Право запрашивается при отсутствии; после выдачи tap создаётся в том же процессе.
 - После получения права выполняется `CGAssociateMouseAndMouseCursorPosition(1)` — снимается задержка macOS на движение мыши сразу после программного переноса.
+- **Пункт меню «Запросить права…»**: добавляется в меню статус-бара только когда права не выданы и убирается, когда выданы (состояние пересчитывается при открытии меню через `NSMenuDelegate.menuNeedsUpdate` и таймером раз в 1.5 с, чтобы ловить выдачу/отзыв на лету). Клик открывает System Settings на вкладке Privacy & Security → Accessibility через deep-link `x-apple.systempreferences:com.apple.settings.PrivacySecurity.extension?Privacy_Accessibility` (фолбэк — `com.apple.preference.security?Privacy_Accessibility`).
 
 ## 6. Перехват событий (CGEventTap)
 
@@ -76,7 +77,8 @@
 
 - Бинарник собирается в **.app-бандл** и размещается в `/Applications/MouseAlign.app`:
   - `Contents/MacOS/MouseAlign` — исполняемый файл;
-  - `Contents/Info.plist` — `CFBundleIdentifier = ru.wouldoar.mousealign`, `LSUIElement = true` (агент без иконки в Dock), `LSMinimumSystemVersion`.
+  - `Contents/Resources/AppIcon.icns` — иконка приложения;
+  - `Contents/Info.plist` — `CFBundleIdentifier = ru.wouldoar.mousealign`, `CFBundleIconFile = AppIcon`, `LSUIElement = true` (агент без иконки в Dock), `LSMinimumSystemVersion`.
 - Бандл **ad-hoc подписывается** (`codesign --force --sign -`), чтобы launchd не отклонял запуск по подписи.
 - Сервис — **LaunchAgent**: `~/Library/LaunchAgents/ru.wouldoar.mousealign.plist`:
   - `Label = ru.wouldoar.mousealign`;
@@ -90,10 +92,10 @@
 
 ### Размещение приложения
 
-- **Исходный код**: `MouseAlign.swift` в корне проекта.
-- **Сборка**: `swiftc -O -o MouseAlign MouseAlign.swift` (создаёт бинарник в текущей директории).
+- **Исходный код**: разнесён по файлам в корне проекта. `main.swift` содержит только top-level bootstrap (setvbuf, создание event tap, `app.run()`); типы — в отдельных файлах: `Config.swift`, `DisplayOverride.swift`, `DisplayInfo.swift`, `Edge.swift`, `DisplayManager.swift`, `EventController.swift`, `ArrangementView.swift`, `SettingsCard.swift`, `SettingsWindowController.swift`, `MenuBarIcon.swift`, `AppDelegate.swift`.
+- **Сборка**: `swiftc -O -o MouseAlign *.swift` (создаёт бинарник в текущей директории; top-level код допустим только в `main.swift`).
 - **Установка в систему**:
-  1. Собрать бинарник: `swiftc -O -o MouseAlign MouseAlign.swift`
+  1. Собрать бинарник: `swiftc -O -o MouseAlign *.swift`
   2. Скопировать в бандл: `cp MouseAlign /Applications/MouseAlign.app/Contents/MacOS/MouseAlign`
   3. Установить права: `chmod +x /Applications/MouseAlign.app/Contents/MacOS/MouseAlign`
   4. Перезапустить сервис: `launchctl unload ~/Library/LaunchAgents/ru.wouldoar.mousealign.plist && launchctl load ~/Library/LaunchAgents/ru.wouldoar.mousealign.plist`
@@ -102,8 +104,10 @@
   /Applications/MouseAlign.app/
   └── Contents/
       ├── Info.plist
-      └── MacOS/
-          └── MouseAlign  (исполняемый файл)
+      ├── MacOS/
+      │   └── MouseAlign  (исполняемый файл)
+      └── Resources/
+          └── AppIcon.icns
   ```
 - **Запуск**: автоматически через LaunchAgent при входе пользователя, либо вручную: `/Applications/MouseAlign.app/Contents/MacOS/MouseAlign`
 - **Логи**: `~/Library/Logs/MouseAlign.log`
@@ -117,7 +121,7 @@
 
 ## 9. Окно настроек (GUI)
 
-- Приложение работает как агент (`NSApplication` с `setActivationPolicy(.accessory)`) и создаёт **статус-бар элемент** (меню: «Настройки…», «Выход»).
+- Приложение работает как агент (`NSApplication` с `setActivationPolicy(.accessory)`) и создаёт **статус-бар элемент** с векторной иконкой в стиле приложения (две границы мониторов `][` + курсор, template-изображение) и меню: «Запросить права…» (только пока права не выданы), «Настройки…», «Выход».
 - Окно настроек в стиле системной расстановки экранов:
   - **Canvas** (`ArrangementView`): каждый экран — скруглённый прямоугольник, масштабируемый по общим bounds; перетаскивание мышью меняет смещение экрана (`offsetXMM`/`offsetYMM`) в мм (дельта пикселей пересчитывается в мм масштабом экрана).
   - **Названия экранов**: на плитках canvas отображаются человекочитаемые имена из `NSScreen.localizedName` (через `deviceDescription[NSScreenNumber]`), fallback — `"Дисплей \(id)"`.
@@ -126,3 +130,8 @@
   - **Нижний бар**: кнопка «Сохранить» вынесена в нижнюю панель (высота 48pt) с разделительной линией сверху. Пишет `~/.config/mousealign/displays.json` (ключ — hwKey, формат `DisplayOverride`), затем `DisplayManager.reloadDisplays()`.
 - Запуск окна при старте: флаг `--settings`.
 - Пустое поле = параметр не задан (используется системное значение).
+
+## 10. Иконки
+
+- **Иконка приложения** (`AppIcon.icns`): концепция — две границы мониторов типа `][`, где правая граница левого монитора тоньше, а левая граница правого — толще; поверх стыка по центру — курсор. Генерируется скриптом `Tools/GenerateIcon.swift` (CoreGraphics) в PNG 16–1024, затем `iconutil -c icns` собирает `.icns`. Устанавливается в `Contents/Resources/AppIcon.icns`, в `Info.plist` прописан `CFBundleIconFile = AppIcon`.
+- **Иконка статус-бара** (`makeMenuBarIcon()` в `MenuBarIcon.swift`): тот же мотив, упрощённый до monochrome template-изображения (две вертикальные полосы — тонкая слева, толстая справа — и курсор по центру), чтобы macOS красила её под светлый/тёмный бар.
