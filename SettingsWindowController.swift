@@ -4,11 +4,12 @@ import CoreGraphics
 import ApplicationServices
 import os.log
 
-final class SettingsWindowController: NSWindowController {
+final class SettingsWindowController: NSWindowController, NSTextFieldDelegate {
     private var canvas: ArrangementView!
     private var fields: [String: (w: NSTextField, h: NSTextField, ox: NSTextField, oy: NSTextField)] = [:]
     private var infos: [DisplayInfo] = []
     private var offsets: [String: CGPoint] = [:]
+    private var sizes: [String: CGSize] = [:]
 
     convenience init() {
         let window = NSWindow(
@@ -49,10 +50,29 @@ final class SettingsWindowController: NSWindowController {
         canvas.translatesAutoresizingMaskIntoConstraints = false
         canvas.infos = infos
         canvas.offsets = offsets
+        for info in infos {
+            sizes[info.hwKey] = CGSize(width: info.physWidthMM, height: info.physHeightMM)
+        }
+        canvas.sizes = sizes
         canvas.needsNormalize = true
         canvas.onOffsetsChanged = { [weak self] offsets in
             self?.offsets = offsets
             self?.syncOffsetFields()
+        }
+        canvas.onSizesChanged = { [weak self] sizes in
+            guard let self else { return }
+            self.sizes = sizes
+            self.syncSizeFields()
+            self.canvas.needsDisplay = true
+        }
+        
+        // Add text field delegates to update layout immediately on input
+        for info in infos {
+            guard let f = fields[info.hwKey] else { continue }
+            f.w.delegate = self
+            f.h.delegate = self
+            f.ox.delegate = self
+            f.oy.delegate = self
         }
 
         let side = NSStackView()
@@ -106,7 +126,10 @@ final class SettingsWindowController: NSWindowController {
                 f.ox.stringValue = "0.0"
                 f.oy.stringValue = "0.0"
                 self.offsets[info.hwKey] = .zero
+                self.sizes[info.hwKey] = CGSize(width: sw, height: sh)
                 self.canvas.offsets = self.offsets
+                self.canvas.sizes = self.sizes
+                self.canvas.needsNormalize = true
                 self.canvas.needsDisplay = true
             }
             side.addArrangedSubview(card)
@@ -193,6 +216,14 @@ final class SettingsWindowController: NSWindowController {
         }
     }
 
+    private func syncSizeFields() {
+        for info in infos {
+            guard let f = fields[info.hwKey], let s = sizes[info.hwKey] else { continue }
+            f.w.stringValue = String(format: "%.1f", s.width)
+            f.h.stringValue = String(format: "%.1f", s.height)
+        }
+    }
+
     @objc private func save() {
         var overrides: [String: DisplayOverride] = [:]
         for info in infos {
@@ -214,7 +245,40 @@ final class SettingsWindowController: NSWindowController {
         DisplayManager.shared.reloadDisplays()
         infos = DisplayManager.shared.snapshot()
         canvas.infos = infos
+        for info in infos {
+            if sizes[info.hwKey] == nil {
+                sizes[info.hwKey] = CGSize(width: info.physWidthMM, height: info.physHeightMM)
+            }
+        }
+        canvas.sizes = sizes
         canvas.needsNormalize = true
         canvas.needsDisplay = true
+    }
+    
+    // MARK: - NSTextFieldDelegate
+    
+    func controlTextDidChange(_ obj: Notification) {
+        guard let textField = obj.object as? NSTextField else { return }
+        
+        // Find which display this field belongs to
+        for info in infos {
+            guard let f = fields[info.hwKey] else { continue }
+            
+            if textField == f.w || textField == f.h {
+                // Size field changed
+                if let w = Double(f.w.stringValue), let h = Double(f.h.stringValue) {
+                    sizes[info.hwKey] = CGSize(width: w, height: h)
+                    canvas.sizes = sizes
+                    canvas.needsDisplay = true
+                }
+            } else if textField == f.ox || textField == f.oy {
+                // Offset field changed
+                if let x = Double(f.ox.stringValue), let y = Double(f.oy.stringValue) {
+                    offsets[info.hwKey] = CGPoint(x: x, y: y)
+                    canvas.offsets = offsets
+                    canvas.needsDisplay = true
+                }
+            }
+        }
     }
 }

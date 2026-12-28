@@ -24,8 +24,8 @@ struct ScreenCfg {
 }
 
 let screens: [ScreenCfg] = [
-    ScreenCfg(name: "LS37D80xU", res: "5120×2880", rect: CGRect(x: 0, y: 0, width: 2560, height: 1440), physWMM: 817.9, physHMM: 468.9),
-    ScreenCfg(name: "Kuycon P10", res: "3414×5120", rect: CGRect(x: 2560, y: -150, width: 1707, height: 2560), physWMM: 399.6, physHMM: 599.3),
+    ScreenCfg(name: "37\", 158 DPI", res: "5120×2880", rect: CGRect(x: 0, y: 0, width: 2560, height: 1440), physWMM: 817.9, physHMM: 468.9),
+    ScreenCfg(name: "28\", 217 DPI", res: "3414×5120", rect: CGRect(x: 2560, y: -150, width: 1707, height: 2560), physWMM: 399.6, physHMM: 599.3),
 ]
 
 // MARK: - Palette (dark theme, matching ArrangementView / macOS dark)
