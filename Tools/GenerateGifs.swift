@@ -6,14 +6,16 @@ import AppKit
 
 // Stylized GIF animations for the README, rendered with CoreGraphics + ImageIO.
 // Screen configuration mirrors the developer's current setup:
-//   - LS37D80xU  (main, landscape): 2560x1440 pt, 817.9x468.9 mm, native 5120x2880
-//   - Kuycon P10 (portrait, right): 1707x2560 pt, 399.6x599.3 mm, native 3414x5120, rot 90
+//   - LS37D80xU  (main, landscape): 817.9x468.9 mm, native 5120x2880
+//   - Kuycon P10 (portrait, right): 399.6x599.3 mm, native 3414x5120, rot 90
 //
+// Screens are laid out in millimeters (physical size), so the drawn rectangles
+// are proportional to the panel diagonals (37" vs 28"), not to point counts.
 // All drawing uses a y-down coordinate space (like NSView drawing).
 
 let cs = CGColorSpaceCreateDeviceRGB()
 
-// MARK: - Screen configuration (points, y-down, as CGDisplayBounds reports)
+// MARK: - Screen configuration (millimeters, y-down)
 
 struct ScreenCfg {
     let name: String
@@ -24,8 +26,8 @@ struct ScreenCfg {
 }
 
 let screens: [ScreenCfg] = [
-    ScreenCfg(name: "37\", 158 DPI", res: "5120×2880", rect: CGRect(x: 0, y: 0, width: 2560, height: 1440), physWMM: 817.9, physHMM: 468.9),
-    ScreenCfg(name: "28\", 217 DPI", res: "3414×5120", rect: CGRect(x: 2560, y: -150, width: 1707, height: 2560), physWMM: 399.6, physHMM: 599.3),
+    ScreenCfg(name: "37\", 79 DPI", res: "", rect: CGRect(x: 0, y: 0, width: 817.9, height: 468.9), physWMM: 817.9, physHMM: 468.9),
+    ScreenCfg(name: "28\", 109 DPI", res: "", rect: CGRect(x: 817.9, y: -150, width: 399.6, height: 599.3), physWMM: 399.6, physHMM: 599.3),
 ]
 
 // MARK: - Palette (dark theme, matching ArrangementView / macOS dark)
@@ -249,7 +251,7 @@ func renderDragFrame(ctx: CGContext, size: CGSize, t: CGFloat) {
     // Animation timeline (normalized t):
     //   0.00-0.10  cursor approaches the portrait screen
     //   0.10-0.16  press (screen turns blue)
-    //   0.16-0.62  drag: rise above the main screen, then descend on its left
+    //   0.16-0.62  drag: slide around the main screen, edge-to-edge contact
     //   0.62-0.70  release
     //   0.70-0.90  hold, cursor returns to the panel
     //   0.90-1.00  reset to the initial layout
@@ -258,12 +260,32 @@ func renderDragFrame(ctx: CGContext, size: CGSize, t: CGFloat) {
     let dragEnd: CGFloat = 0.62
     let releaseEnd: CGFloat = 0.70
 
-    // Point-space positions. Kuycon is dragged from the right of the main screen
-    // to its left side, vertically centered on it.
+    // Millimeter-space positions. Like the magnet in ArrangementView, the dragged
+    // screen never separates from nor overlaps the main one: it travels around it
+    // in edge-to-edge contact - up along the right edge, left along the top edge,
+    // down along the left edge - and ends vertically centered on the left side.
     let kuyconStart = screens[1].rect
+    let mainRect = screens[0].rect
     let kuyconTarget = CGRect(x: -kuyconStart.width,
-                              y: screens[0].rect.midY - kuyconStart.height / 2,
+                              y: mainRect.midY - kuyconStart.height / 2,
                               width: kuyconStart.width, height: kuyconStart.height)
+    let topY = mainRect.minY - kuyconStart.height
+    let legA = kuyconStart.minY - topY
+    let legB = kuyconStart.minX - kuyconTarget.minX
+    let legC = kuyconTarget.minY - topY
+    let legTotal = legA + legB + legC
+
+    func contactPath(_ e: CGFloat) -> CGPoint {
+        let d = e * legTotal
+        if d < legA {
+            return CGPoint(x: kuyconStart.minX, y: kuyconStart.minY - d)
+        } else if d < legA + legB {
+            return CGPoint(x: kuyconStart.minX - (d - legA), y: topY)
+        } else {
+            return CGPoint(x: kuyconTarget.minX, y: topY + (d - legA - legB))
+        }
+    }
+
     var kuycon = kuyconStart
     var dragging = false
 
@@ -273,29 +295,13 @@ func renderDragFrame(ctx: CGContext, size: CGSize, t: CGFloat) {
         dragging = true
     } else if t < dragEnd {
         dragging = true
-        let e = easeInOut((t - pressEnd) / (dragEnd - pressEnd))
-        // Three-segment path in point space, never overlapping the main screen:
-        // rise above it, travel left over it, then descend on its left side.
-        let aboveY = -kuyconStart.height - 120
-        if e < 0.35 {
-            let e2 = e / 0.35
-            kuycon.origin = CGPoint(x: kuyconStart.minX, y: kuyconStart.minY + (aboveY - kuyconStart.minY) * e2)
-        } else if e < 0.7 {
-            let e2 = (e - 0.35) / 0.35
-            kuycon.origin = CGPoint(x: kuyconStart.minX + (kuyconTarget.minX - kuyconStart.minX) * e2, y: aboveY)
-        } else {
-            let e2 = (e - 0.7) / 0.3
-            kuycon.origin = CGPoint(x: kuyconTarget.minX, y: aboveY + (kuyconTarget.minY - aboveY) * e2)
-        }
+        kuycon.origin = contactPath(easeInOut((t - pressEnd) / (dragEnd - pressEnd)))
     } else if t < releaseEnd {
         kuycon = kuyconTarget
     } else if t < 0.90 {
         kuycon = kuyconTarget
     } else {
-        let e = easeInOut((t - 0.90) / 0.10)
-        kuycon = CGRect(x: kuyconTarget.minX + (kuyconStart.minX - kuyconTarget.minX) * e,
-                        y: kuyconTarget.minY + (kuyconStart.minY - kuyconTarget.minY) * e,
-                        width: kuyconStart.width, height: kuyconStart.height)
+        kuycon.origin = contactPath(1 - easeInOut((t - 0.90) / 0.10))
     }
 
     // Project the live layout every frame, like ArrangementView does.
@@ -311,6 +317,11 @@ func renderDragFrame(ctx: CGContext, size: CGSize, t: CGFloat) {
                             y: panelCursor.y + (viewRects[1].midY - panelCursor.y) * e)
     } else if t < 0.90 {
         cursorPos = CGPoint(x: viewRects[1].midX, y: viewRects[1].midY)
+    } else {
+        let e = easeInOut((t - 0.90) / 0.10)
+        let hold = CGPoint(x: kuyconTarget.midX, y: kuyconTarget.midY)
+        cursorPos = CGPoint(x: hold.x + (panelCursor.x - hold.x) * e,
+                            y: hold.y + (panelCursor.y - hold.y) * e)
     }
     drawScreen(ctx: ctx, rect: viewRects[0], title: screens[0].name, subtitle: screens[0].res, dragging: false)
     drawScreen(ctx: ctx, rect: viewRects[1], title: screens[1].name, subtitle: screens[1].res, dragging: dragging)
@@ -322,11 +333,9 @@ func renderDragFrame(ctx: CGContext, size: CGSize, t: CGFloat) {
     let cardH: CGFloat = 128
     let rows = ["Ширина, мм", "Высота, мм", "Смещ. X, мм", "Смещ. Y, мм"]
     let mainValues = ["817.9", "468.9", "0.0", "0.0"]
-    let sx = screens[1].physWMM / screens[1].rect.width
-    let sy = screens[1].physHMM / screens[1].rect.height
     let kuyconValues = ["399.6", "599.3",
-                        String(format: "%.1f", (kuycon.minX - kuyconStart.minX) * sx),
-                        String(format: "%.1f", (kuyconStart.minY - kuycon.minY) * sy)]
+                        String(format: "%.1f", kuycon.minX - kuyconStart.minX),
+                        String(format: "%.1f", kuyconStart.minY - kuycon.minY)]
 
     for (i, cfg) in screens.enumerated() {
         let values = i == 0 ? mainValues : kuyconValues
