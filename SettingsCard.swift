@@ -12,7 +12,6 @@ final class SettingsCard: NSView {
         wantsLayer = true
         layer?.cornerRadius = 10
         layer?.masksToBounds = true
-        layer?.backgroundColor = NSColor(calibratedWhite: 0.95, alpha: 1).cgColor
 
         let icon = NSView()
         icon.translatesAutoresizingMaskIntoConstraints = false
@@ -72,6 +71,10 @@ final class SettingsCard: NSView {
     }
 
     required init?(coder: NSCoder) { fatalError() }
+
+    override func updateLayer() {
+        layer?.backgroundColor = NSColor.controlBackgroundColor.cgColor
+    }
 
     @objc private func resetTapped() { onReset?() }
 }
