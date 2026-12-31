@@ -54,7 +54,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     @objc func openSettings() {
-        if settings == nil { settings = SettingsWindowController() }
+        DisplayManager.shared.reloadDisplays()
+        settings = SettingsWindowController()
         NSApp.activate(ignoringOtherApps: true)
         settings?.showWindow(nil)
         settings?.window?.makeKeyAndOrderFront(nil)

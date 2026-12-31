@@ -49,7 +49,7 @@ final class DisplayManager {
         let natLong = max(nativePx.width, nativePx.height), natShort = min(nativePx.width, nativePx.height)
 
         if let ov = override, let ow = ov.widthMM, let oh = ov.heightMM, ow > 10, oh > 10 {
-            return (CGFloat(isPortrait ? oh : ow), CGFloat(isPortrait ? ow : oh), "JSON")
+            return (ow, oh, "JSON")
         }
 
         let raw = CGDisplayScreenSize(id)
@@ -67,7 +67,11 @@ final class DisplayManager {
         }
 
         if edidValid {
-            return (isPortrait ? edidShort : edidLong, isPortrait ? edidLong : edidShort, "EDID")
+            if isPortrait {
+                return (edidShort, edidLong, "EDID")
+            } else {
+                return (edidLong, edidShort, "EDID")
+            }
         }
 
         let isRetina = (nativePx.width / max(1, bounds.width)) >= 1.8

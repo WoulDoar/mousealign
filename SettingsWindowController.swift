@@ -243,19 +243,8 @@ final class SettingsWindowController: NSWindowController, NSTextFieldDelegate {
             try? data.write(to: URL(fileURLWithPath: Config.configPath))
         }
         DisplayManager.shared.reloadDisplays()
-        infos = DisplayManager.shared.snapshot()
-        canvas.infos = infos
-        for info in infos {
-            if sizes[info.hwKey] == nil {
-                sizes[info.hwKey] = CGSize(width: info.physWidthMM, height: info.physHeightMM)
-            }
-        }
-        canvas.sizes = sizes
-        canvas.needsNormalize = true
-        canvas.needsDisplay = true
+        close()
     }
-    
-    // MARK: - NSTextFieldDelegate
     
     func controlTextDidChange(_ obj: Notification) {
         guard let textField = obj.object as? NSTextField else { return }
