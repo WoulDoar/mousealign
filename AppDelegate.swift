@@ -3,6 +3,7 @@ import Cocoa
 import CoreGraphics
 import ApplicationServices
 import os.log
+import Darwin
 
 final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var statusItem: NSStatusItem!
@@ -21,6 +22,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         permissionItem = statusMenu.addItem(withTitle: "Запросить права…", action: #selector(requestPermission), keyEquivalent: "")
         permissionItem.target = self
         statusMenu.addItem(withTitle: "Настройки…", action: #selector(openSettings), keyEquivalent: ",").target = self
+        statusMenu.addItem(withTitle: "Перезапуск", action: #selector(restart), keyEquivalent: "r").target = self
         statusMenu.addItem(withTitle: "Выход", action: #selector(quit), keyEquivalent: "q").target = self
         statusItem.menu = statusMenu
         refreshPermissionState()
@@ -58,5 +60,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         settings?.window?.makeKeyAndOrderFront(nil)
     }
 
-    @objc func quit() { NSApp.terminate(nil) }
+    @objc func quit() {
+        let plistPath = NSHomeDirectory() + "/Library/LaunchAgents/ru.wouldoar.mousealign.plist"
+        let uid = getuid()
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/bin/launchctl")
+        process.arguments = ["bootout", "gui/\(uid)", plistPath]
+        try? process.run()
+        process.waitUntilExit()
+        NSApp.terminate(nil)
+    }
+
+    @objc func restart() {
+        let uid = getuid()
+        let label = "ru.wouldoar.mousealign"
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/bin/launchctl")
+        process.arguments = ["kickstart", "-k", "gui/\(uid)/\(label)"]
+        try? process.run()
+        process.waitUntilExit()
+        NSApp.terminate(nil)
+    }
 }
