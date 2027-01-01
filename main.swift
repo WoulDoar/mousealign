@@ -3,9 +3,28 @@ import Cocoa
 import CoreGraphics
 import ApplicationServices
 import os.log
+import Darwin
 
 
 setvbuf(stdout, nil, _IOLBF, 4096)
+
+func deduplicateInstances() {
+    let me = ProcessInfo.processInfo.processIdentifier
+    let myPath = Bundle.main.executableURL?.standardizedFileURL.path
+    let others = NSWorkspace.shared.runningApplications.filter {
+        $0.processIdentifier != me && $0.executableURL?.standardizedFileURL.path == myPath
+    }
+    guard let other = others.min(by: { $0.processIdentifier < $1.processIdentifier }) else { return }
+    let isService = ProcessInfo.processInfo.environment["XPC_SERVICE_NAME"] == "ru.wouldoar.mousealign"
+    if isService {
+        kill(other.processIdentifier, SIGTERM)
+    } else if other.processIdentifier < me {
+        other.activate(options: [.activateIgnoringOtherApps])
+        exit(0)
+    }
+}
+
+deduplicateInstances()
 
 CGAssociateMouseAndMouseCursorPosition(1)
 if let src = CGEventSource(stateID: .combinedSessionState) {
