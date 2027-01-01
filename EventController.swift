@@ -4,9 +4,24 @@ import CoreGraphics
 import ApplicationServices
 import os.log
 
+// Единая модель геометрии: границы экрана в точках с учётом смещений.
+// От неё происходят рендер канваса, зоны ресайза и триггеры перехода курсора.
+func layoutRect(_ d: DisplayInfo, offX: CGFloat, offY: CGFloat) -> CGRect {
+    let sx = d.physWidthMM / max(1, d.bounds.width)
+    let sy = d.physHeightMM / max(1, d.bounds.height)
+    return CGRect(x: d.bounds.minX + offX / sx,
+                  y: d.bounds.minY + offY / sy,
+                  width: d.bounds.width, height: d.bounds.height)
+}
+
+func adjBounds(_ d: DisplayInfo) -> CGRect {
+    layoutRect(d, offX: d.offsetXMM, offY: d.offsetYMM)
+}
+
 func findDisplay(_ pt: CGPoint, _ list: [DisplayInfo]) -> DisplayInfo? {
-    list.first { $0.bounds.contains(pt) } ?? list.first {
-        pt.x >= $0.bounds.minX && pt.x <= $0.bounds.maxX && pt.y >= $0.bounds.minY && pt.y <= $0.bounds.maxY
+    list.first { adjBounds($0).contains(pt) } ?? list.first {
+        let b = adjBounds($0)
+        return pt.x >= b.minX && pt.x <= b.maxX && pt.y >= b.minY && pt.y <= b.maxY
     }
 }
 
@@ -14,48 +29,45 @@ func distToRange(_ v: CGFloat, _ a: CGFloat, _ b: CGFloat) -> CGFloat { v < a ? 
 
 func findNeighbor(_ src: DisplayInfo, _ dir: Edge, _ cur: CGPoint, _ list: [DisplayInfo]) -> DisplayInfo? {
     let tol = Config.edgeSnapTolerance
+    let sb = adjBounds(src)
     let cands = list.filter { $0.id != src.id }.filter { d in
+        let b = adjBounds(d)
         switch dir {
-        case .right: return abs(d.bounds.minX - src.bounds.maxX) <= tol
-        case .left:  return abs(d.bounds.maxX - src.bounds.minX) <= tol
-        case .down:  return abs(d.bounds.minY - src.bounds.maxY) <= tol
-        case .up:    return abs(d.bounds.maxY - src.bounds.minY) <= tol
+        case .right: return abs(b.minX - sb.maxX) <= tol
+        case .left:  return abs(b.maxX - sb.minX) <= tol
+        case .down:  return abs(b.minY - sb.maxY) <= tol
+        case .up:    return abs(b.maxY - sb.minY) <= tol
         }
     }
     return cands.min { a, b in
+        let ab = adjBounds(a), bb = adjBounds(b)
         if dir == .left || dir == .right {
-            let da = distToRange(cur.y, a.bounds.minY, a.bounds.maxY), db = distToRange(cur.y, b.bounds.minY, b.bounds.maxY)
-            return da != db ? da < db : abs(cur.y - a.bounds.midY) < abs(cur.y - b.bounds.midY)
+            let da = distToRange(cur.y, ab.minY, ab.maxY), db = distToRange(cur.y, bb.minY, bb.maxY)
+            return da != db ? da < db : abs(cur.y - ab.midY) < abs(cur.y - bb.midY)
         } else {
-            let da = distToRange(cur.x, a.bounds.minX, a.bounds.maxX), db = distToRange(cur.x, b.bounds.minX, b.bounds.maxX)
-            return da != db ? da < db : abs(cur.x - a.bounds.midX) < abs(cur.x - b.bounds.midX)
+            let da = distToRange(cur.x, ab.minX, ab.maxX), db = distToRange(cur.x, bb.minX, bb.maxX)
+            return da != db ? da < db : abs(cur.x - ab.midX) < abs(cur.x - bb.midX)
         }
     }
 }
 
 func mapFromTopLeft(_ pos: CGFloat, src: DisplayInfo, dst: DisplayInfo, vertical: Bool) -> CGFloat {
-    let s0 = vertical ? src.bounds.minY : src.bounds.minX
-    let sL = vertical ? src.bounds.height : src.bounds.width
+    let sb = adjBounds(src), db = adjBounds(dst)
+    let s0 = vertical ? sb.minY : sb.minX
+    let sL = vertical ? sb.height : sb.width
     let sMM = vertical ? src.physHeightMM : src.physWidthMM
-    let sOff = vertical ? src.offsetYMM : src.offsetXMM
-    let hasCustom = vertical ? (src.hasCustomOffsetY || dst.hasCustomOffsetY) : (src.hasCustomOffsetX || dst.hasCustomOffsetX)
-
-    let d0 = vertical ? dst.bounds.minY : dst.bounds.minX
-    let dL = vertical ? dst.bounds.height : dst.bounds.width
+    let d0 = vertical ? db.minY : db.minX
+    let dL = vertical ? db.height : db.width
     let dMM = vertical ? dst.physHeightMM : dst.physWidthMM
-    let dOff = vertical ? dst.offsetYMM : dst.offsetXMM
 
     // Позиция от верхнего/левого края исходного монитора в мм
     let posInSrcMM = ((pos - s0) / sL) * sMM
 
-    // Смещение между (0,0) двух мониторов:
-    // если задан offset в JSON — используем его, иначе берём сдвиг из Системных настроек macOS.
-    // Масштаб для межэкранного смещения берётся у верхнего монитора — это делает
-    // прямое и обратное отображение точными инверсиями (без дрейфа при повторных переходах).
+    // Смещение между (0,0) двух мониторов в мм; масштаб берётся у верхнего
+    // монитора — прямое и обратное отображение остаются точными инверсиями.
     let sScale = sMM / sL, dScale = dMM / dL
     let refScale = s0 <= d0 ? sScale : dScale
-    let systemShiftMM = (s0 - d0) * refScale
-    let shiftMM = hasCustom ? (sOff - dOff) : systemShiftMM
+    let shiftMM = (s0 - d0) * refScale
 
     let targetMM = posInSrcMM + shiftMM
     let dNorm = max(Config.clampMinNorm, min(Config.clampMaxNorm, targetMM / dMM))
@@ -64,12 +76,13 @@ func mapFromTopLeft(_ pos: CGFloat, src: DisplayInfo, dst: DisplayInfo, vertical
 
 func computeTarget(_ src: DisplayInfo, _ dst: DisplayInfo, _ dir: Edge, _ pos: CGPoint) -> CGPoint {
     let inset = Config.warpInsetPoints
+    let db = adjBounds(dst)
     if dir == .right || dir == .left {
         let y = mapFromTopLeft(pos.y, src: src, dst: dst, vertical: true)
-        return CGPoint(x: dir == .right ? dst.bounds.minX + inset : dst.bounds.maxX - inset, y: y)
+        return CGPoint(x: dir == .right ? db.minX + inset : db.maxX - inset, y: y)
     } else {
         let x = mapFromTopLeft(pos.x, src: src, dst: dst, vertical: false)
-        return CGPoint(x: x, y: dir == .down ? dst.bounds.minY + inset : dst.bounds.maxY - inset)
+        return CGPoint(x: x, y: dir == .down ? db.minY + inset : db.maxY - inset)
     }
 }
 final class EventController {
@@ -100,9 +113,10 @@ final class EventController {
         }
         if let pID = stableID, let pLoc = stableLoc, pID != cur.id, let prev = list.first(where: { $0.id == pID }) {
             let tol = Config.edgeSnapTolerance
-            let dir: Edge = cur.bounds.minX >= prev.bounds.maxX - tol ? .right :
-                (cur.bounds.maxX <= prev.bounds.minX + tol ? .left :
-                    (cur.bounds.minY >= prev.bounds.maxY - tol ? .down : .up))
+            let cb = adjBounds(cur), pb = adjBounds(prev)
+            let dir: Edge = cb.minX >= pb.maxX - tol ? .right :
+                (cb.maxX <= pb.minX + tol ? .left :
+                    (cb.minY >= pb.maxY - tol ? .down : .up))
             let ddx = ev.getDoubleValueField(.mouseEventDeltaX)
             let ddy = ev.getDoubleValueField(.mouseEventDeltaY)
             let consistent: Bool
@@ -124,11 +138,12 @@ final class EventController {
         let dx = ev.getDoubleValueField(.mouseEventDeltaX)
         let dy = ev.getDoubleValueField(.mouseEventDeltaY)
         let m = Config.edgeTriggerMargin, t = Config.minDeltaThreshold
+        let cb = adjBounds(cur)
         var dir: Edge?
-        if loc.x >= cur.bounds.maxX - m && dx > t { dir = .right }
-        else if loc.x <= cur.bounds.minX + m && dx < -t { dir = .left }
-        else if loc.y >= cur.bounds.maxY - m && dy > t { dir = .down }
-        else if loc.y <= cur.bounds.minY + m && dy < -t { dir = .up }
+        if loc.x >= cb.maxX - m && dx > t { dir = .right }
+        else if loc.x <= cb.minX + m && dx < -t { dir = .left }
+        else if loc.y >= cb.maxY - m && dy > t { dir = .down }
+        else if loc.y <= cb.minY + m && dy < -t { dir = .up }
         if let d = dir, let nb = findNeighbor(cur, d, loc, list) {
             let pt = computeTarget(cur, nb, d, loc)
             scheduleWarp(to: pt, newID: nb.id, now: now)

@@ -112,13 +112,7 @@ final class ArrangementView: NSView {
     }
 
     private func viewRects() -> [CGRect] {
-        let qr = infos.map { info -> CGRect in
-            let off = offsets[info.hwKey] ?? .zero
-            let s = physSize(for: info)
-            let baseX = info.bounds.minX * (s.width / max(1, info.bounds.width))
-            let baseY = info.bounds.minY * (s.height / max(1, info.bounds.height))
-            return CGRect(x: baseX + off.x, y: baseY + off.y, width: s.width, height: s.height)
-        }
+        let qr = rawRects()
         guard !qr.isEmpty else { return [] }
         var rects = qr
         for i in rects.indices {
@@ -156,6 +150,18 @@ final class ArrangementView: NSView {
         return nil
     }
 
+    // Единый источник зон ресайза: полосы пересекают границу, углы принадлежат
+    // верх/низ (тот же приоритет, что в edgeMode).
+    private func resizeZones(for r: CGRect) -> [(Edge, CGRect)] {
+        let b = edgeBand
+        return [
+            (.up, CGRect(x: r.minX - b, y: r.maxY - b, width: r.width + 2 * b, height: 2 * b)),
+            (.down, CGRect(x: r.minX - b, y: r.minY - b, width: r.width + 2 * b, height: 2 * b)),
+            (.left, CGRect(x: r.minX - b, y: r.minY + b, width: 2 * b, height: max(0, r.height - 2 * b))),
+            (.right, CGRect(x: r.maxX - b, y: r.minY + b, width: 2 * b, height: max(0, r.height - 2 * b))),
+        ]
+    }
+
     override func draw(_ dirtyRect: NSRect) {
         NSColor(calibratedWhite: 0.13, alpha: 1).setFill()
         bounds.fill()
@@ -165,6 +171,7 @@ final class ArrangementView: NSView {
             normalize()
             lastLayout = viewRects()
         }
+        window?.invalidateCursorRects(for: self)
         let attrs: [NSAttributedString.Key: Any] = [
             .font: NSFont.systemFont(ofSize: 12, weight: .medium),
             .foregroundColor: NSColor.white
@@ -182,47 +189,6 @@ final class ArrangementView: NSView {
             let title = names?[info.id] ?? "Дисплей \(info.id)"
             let size = (title as NSString).size(withAttributes: attrs)
             (title as NSString).draw(at: CGPoint(x: r.midX - size.width / 2, y: r.midY - size.height / 2), withAttributes: attrs)
-        }
-    }
-    
-    private func drawBorderWithResizeZones(for r: CGRect, index i: Int) {
-        let raw = rawRects()
-        guard raw.count > 1 else {
-            // Single monitor - draw normal border
-            NSColor(calibratedWhite: 0.55, alpha: 1).setStroke()
-            let path = NSBezierPath(roundedRect: r, xRadius: 10, yRadius: 10)
-            path.lineWidth = 1
-            path.stroke()
-            return
-        }
-        
-        // Draw each side of the border with variable thickness based on resize capability
-        let sides: [(Edge, CGRect)] = [
-            (.left, CGRect(x: r.minX - edgeBand, y: r.minY, width: edgeBand, height: r.height)),
-            (.right, CGRect(x: r.maxX, y: r.minY, width: edgeBand, height: r.height)),
-            (.up, CGRect(x: r.minX, y: r.maxY, width: r.width, height: edgeBand)),
-            (.down, CGRect(x: r.minX, y: r.minY - edgeBand, width: r.width, height: edgeBand))
-        ]
-        
-        for (edge, zone) in sides {
-            let mode: DragMode
-            switch edge {
-            case .left: mode = .resizeLeft
-            case .right: mode = .resizeRight
-            case .up: mode = .resizeTop
-            case .down: mode = .resizeBottom
-            }
-            
-            let blocked = isEdgeBlocked(i, mode: mode)
-            if blocked {
-                // Draw forbidden zone as gray (thicker border)
-                NSColor(calibratedWhite: 0.4, alpha: 0.4).setFill()
-                NSBezierPath(rect: zone).fill()
-            } else {
-                // Draw allowed zone as white (thinner border)
-                NSColor(calibratedWhite: 1.0, alpha: 0.4).setFill()
-                NSBezierPath(rect: zone).fill()
-            }
         }
     }
 
@@ -246,42 +212,7 @@ final class ArrangementView: NSView {
         }
     }
 
-    private func isEdgeBlocked(_ i: Int, mode: DragMode) -> Bool {
-        let raw = rawRects()
-        guard raw.count > 1 else { return false }
-        let r = raw[i]
-        let others = raw.enumerated().filter { $0.offset != i }.map { $0.element }
-        let tolerance: CGFloat = 1.0
-        switch mode {
-        case .resizeLeft:
-            return others.contains { abs($0.maxX - r.minX) <= tolerance }
-        case .resizeRight:
-            return others.contains { abs($0.minX - r.maxX) <= tolerance }
-        case .resizeTop:
-            return others.contains { abs($0.maxY - r.minY) <= tolerance }
-        case .resizeBottom:
-            return others.contains { abs($0.minY - r.maxY) <= tolerance }
-        case .move:
-            return false
-        }
-    }
-    
-    private func edgeAt(_ p: CGPoint, in r: CGRect) -> Edge? {
-        let nearLeft = abs(p.x - r.minX) <= edgeBand
-        let nearRight = abs(p.x - r.maxX) <= edgeBand
-        let nearTop = abs(p.y - r.maxY) <= edgeBand
-        let nearBottom = abs(p.y - r.minY) <= edgeBand
-        
-        if nearLeft && nearTop { return .up }
-        if nearRight && nearTop { return .up }
-        if nearLeft && nearBottom { return .down }
-        if nearRight && nearBottom { return .down }
-        if nearLeft { return .left }
-        if nearRight { return .right }
-        if nearTop { return .up }
-        if nearBottom { return .down }
-        return nil
-    }
+
 
     override func mouseDragged(with event: NSEvent) {
         guard let i = dragIndex, let mode = dragMode else { return }
@@ -368,13 +299,20 @@ final class ArrangementView: NSView {
         onOffsetsChanged?(offsets)
     }
 
+    // Единая модель геометрии: layoutRect с локальными смещениями/размерами -> мм.
+    // Отсюда рисуются плитки, зоны ресайза и считаются триггеры перехода.
     private func rawRects() -> [CGRect] {
         infos.map { info -> CGRect in
             let off = offsets[info.hwKey] ?? .zero
             let s = physSize(for: info)
-            let baseX = info.bounds.minX * (s.width / max(1, info.bounds.width))
-            let baseY = info.bounds.minY * (s.height / max(1, info.bounds.height))
-            return CGRect(x: baseX + off.x, y: baseY + off.y, width: s.width, height: s.height)
+            let local = DisplayInfo(id: info.id, hwKey: info.hwKey, rotation: info.rotation, bounds: info.bounds,
+                                    physWidthMM: s.width, physHeightMM: s.height,
+                                    offsetXMM: off.x, offsetYMM: off.y,
+                                    hasCustomOffsetX: true, hasCustomOffsetY: true, source: info.source)
+            let b = layoutRect(local, offX: off.x, offY: off.y)
+            let sx = s.width / max(1, info.bounds.width)
+            let sy = s.height / max(1, info.bounds.height)
+            return CGRect(x: b.minX * sx, y: b.minY * sy, width: b.width * sx, height: b.height * sy)
         }
     }
 
@@ -389,10 +327,9 @@ final class ArrangementView: NSView {
     override func resetCursorRects() {
         for r in lastLayout {
             addCursorRect(r.insetBy(dx: -edgeBand, dy: -edgeBand), cursor: .openHand)
-            addCursorRect(NSRect(x: r.minX - edgeBand, y: r.minY, width: edgeBand * 2, height: r.height), cursor: .resizeLeftRight)
-            addCursorRect(NSRect(x: r.maxX - edgeBand, y: r.minY, width: edgeBand * 2, height: r.height), cursor: .resizeLeftRight)
-            addCursorRect(NSRect(x: r.minX, y: r.maxY - edgeBand, width: r.width, height: edgeBand * 2), cursor: .resizeUpDown)
-            addCursorRect(NSRect(x: r.minX, y: r.minY - edgeBand, width: r.width, height: edgeBand * 2), cursor: .resizeUpDown)
+            for (edge, zone) in resizeZones(for: r) {
+                addCursorRect(zone, cursor: edge == .left || edge == .right ? .resizeLeftRight : .resizeUpDown)
+            }
         }
     }
 
